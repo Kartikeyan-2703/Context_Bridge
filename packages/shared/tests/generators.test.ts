@@ -1,4 +1,4 @@
-﻿import { describe, expect, it } from "vitest";
+import { describe, expect, it } from "vitest";
 import {
   generateHandoffArtifacts,
   generateEvidenceIndex,
@@ -74,6 +74,43 @@ describe("Handoff generators", () => {
     expect(markdown).not.toContain("[Click me](https://example.invalid)");
     expect(markdown).toContain("&lt;img");
     expect(markdown).toContain("\\[Click me\\]");
+  });
+
+  it("escapes untrusted HTML, Markdown links, and embedded headings in evidence descriptions and sources", () => {
+    const input = structuredClone(sampleHandoff);
+    input.evidence[0]!.description =
+      "<img src=x onerror=alert(1)> [Phish](https://example.invalid)\n# Injected Description Heading";
+    input.evidence[0]!.source =
+      "<script>alert(1)</script> [Source Link](https://example.invalid)\n## Injected Source Heading";
+    const markdown = generateHandoffMarkdown(input);
+
+    expect(markdown).not.toContain("<img");
+    expect(markdown).not.toContain("<script>");
+    expect(markdown).not.toContain("[Phish](https://example.invalid)");
+    expect(markdown).not.toContain("[Source Link](https://example.invalid)");
+    expect(markdown).not.toContain("\n# Injected Description Heading");
+    expect(markdown).not.toContain("\n## Injected Source Heading");
+    expect(markdown).toContain("&lt;img");
+    expect(markdown).toContain("&lt;script&gt;");
+    expect(markdown).toContain("\\[Phish\\]");
+    expect(markdown).toContain("\\[Source Link\\]");
+    expect(markdown).toContain("\\n\\# Injected Description Heading");
+    expect(markdown).toContain("\\n\\#\\# Injected Source Heading");
+  });
+
+  it("keeps normal evidence descriptions, sources, Unicode, Windows paths, and code fences safe and readable", () => {
+    const input = structuredClone(sampleHandoff);
+    input.evidence[0]!.description = "Captured café trace from C:\\Users\\dev\\ContextBridge\\README.md";
+    input.evidence[0]!.source = "Codex session — local review";
+    input.changedFiles[0]!.path = "```breakout```";
+    const markdown = generateHandoffMarkdown(input);
+
+    expect(markdown).toContain("- Description: Captured café trace from C&#58;\\\\Users\\\\dev\\\\ContextBridge\\\\README\\.md");
+    expect(markdown).toContain("- Source: Codex session — local review");
+    expect(markdown).toContain("```` ```breakout``` ````");
+    expect(markdown).toContain("# Context Bridge Handoff");
+    expect(markdown).toContain("## Evidence index");
+    expect(markdown).toContain("- Verified: No");
   });
 
   it("refuses to generate artifacts from invalid input", () => {

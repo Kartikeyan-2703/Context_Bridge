@@ -15,12 +15,51 @@ export const NormalizedEventSchema = z.object({
 
 export type NormalizedEvent = z.infer<typeof NormalizedEventSchema>;
 
-/** Redacts common credential forms before any artifact is written or transmitted. */
+const CREDENTIAL_KEY_PATTERN =
+  "(?:[A-Za-z0-9_-]*(?:api[_-]?key|access[_-]?key|secret[_-]?key|private[_-]?key|signing[_-]?key|encryption[_-]?key|access[_-]?token|refresh[_-]?token|auth[_-]?token|client[_-]?secret|password|passwd|secret|token|credential))";
+
+const QUOTED_KEY_CREDENTIAL_REGEX = new RegExp(
+  `((["'])${CREDENTIAL_KEY_PATTERN}\\2\\s*[:=]\\s*)(["'])(?!\\[REDACTED\\]\\3)((?:\\\\.|(?!\\3)[^\\r\\n])+)\\3`,
+  "gi"
+);
+
+const UNQUOTED_KEY_QUOTED_VALUE_REGEX = new RegExp(
+  `(\\b${CREDENTIAL_KEY_PATTERN}\\b\\s*[:=]\\s*)(["'\`])(?!\\[REDACTED\\]\\2)((?:\\\\.|(?!\\2)[^\\r\\n])+)\\2`,
+  "gi"
+);
+
+const UNQUOTED_CREDENTIAL_REGEX = new RegExp(
+  `(\\b${CREDENTIAL_KEY_PATTERN}\\b\\s*[:=]\\s*)(?!\\[REDACTED\\])(?!["'\`])([^\\s"'\`,;}\\]]+)`,
+  "gi"
+);
+
+/**
+ * Redacts common credential, token, URL-userinfo, and private-key patterns
+ * before artifacts or prompts are written or transmitted. Defense in depth only;
+ * this is not exhaustive and cannot guarantee detection of every secret format.
+ */
 export function redactSensitiveText(value: string): string {
   return value
-    .replace(/((?:api[_-]?key|token|password|secret)\s*[:=]\s*)[^\s'"`]+/gi, "$1[REDACTED]")
+    .replace(
+      /-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----[\s\S]*?-----END [A-Z0-9 ]*PRIVATE KEY-----/g,
+      "[REDACTED PRIVATE KEY]"
+    )
+    .replace(/\b([a-z][a-z0-9+.-]*:\/\/)([^/\s?#:@]*:[^/\s?#@]+)@/gi, "$1[REDACTED]@")
+    .replace(
+      /(["']?authorization["']?\s*[:=]\s*["']?Bearer\s+)(?!\[REDACTED\])([^\s"'`,;}\]]+)/gi,
+      "$1[REDACTED]"
+    )
+    .replace(
+      /\b(Bearer\s+)(?!\[REDACTED\])(?=[A-Za-z0-9._~+/=-]*(?:\d|[._+/=-]|(?=[A-Za-z0-9]{20,})))([A-Za-z0-9._~+/=-]+)/g,
+      "$1[REDACTED]"
+    )
+    .replace(QUOTED_KEY_CREDENTIAL_REGEX, "$1$2[REDACTED]$2")
+    .replace(UNQUOTED_KEY_QUOTED_VALUE_REGEX, "$1$2[REDACTED]$2")
+    .replace(UNQUOTED_CREDENTIAL_REGEX, "$1[REDACTED]")
+    .replace(/\bAIza[0-9A-Za-z_-]{20,}\b/g, "[REDACTED]")
+    .replace(/\b(?:AKIA|ASIA)[0-9A-Za-z]{12,}\b/g, "[REDACTED]")
     .replace(/\b(?:sk|pk|ghp|github_pat)_[A-Za-z0-9_-]{16,}\b/g, "[REDACTED]")
-    .replace(/-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?-----END [A-Z ]*PRIVATE KEY-----/g, "[REDACTED PRIVATE KEY]");
+    .replace(/\beyJ[A-Za-z0-9_-]{6,}\.[A-Za-z0-9_-]{6,}(?:\.[A-Za-z0-9_-]*)?\b/g, "[REDACTED]");
 }
 
 export function redactNormalizedEvent(event: NormalizedEvent): NormalizedEvent {

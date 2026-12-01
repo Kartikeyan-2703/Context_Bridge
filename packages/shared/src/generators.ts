@@ -1,4 +1,4 @@
-﻿import {
+import {
   ContextHandoffSchema,
   type ContextHandoff
 } from "./schema.js";
@@ -30,15 +30,17 @@ function formatText(value: string): string {
     .replace(/&/g, "&amp;")
     .replace(/</g, "&lt;")
     .replace(/>/g, "&gt;")
-    .replace(/:/g, "&#58;")
     .replace(/\r\n|\r|\n/g, "\\n")
-    .replace(/[\\`*_{}\[\]()#+\-.!|]/g, "\\$&");
+    .replace(/[\\`*_{}\[\]()#+\-.!|]/g, "\\$&")
+    .replace(/:/g, "&#58;");
 }
 
 function formatCode(value: string): string {
   const text = redactSensitiveText(value).replace(/\r\n|\r|\n/g, "\\n");
-  const fence = text.includes("``") ? "```" : text.includes("`") ? "``" : "`";
-  return `${fence}${text}${fence}`;
+  const maxRun = Math.max(0, ...(text.match(/`+/g) ?? []).map((run) => run.length));
+  const fence = "`".repeat(maxRun + 1);
+  const needsPadding = text.startsWith("`") || text.endsWith("`");
+  return needsPadding ? `${fence} ${text} ${fence}` : `${fence}${text}${fence}`;
 }
 
 function formatList(items: string[]): string {
@@ -239,8 +241,8 @@ export function generateHandoffMarkdown(
     : handoff.evidence.map((item) =>
         [
           `### ${formatText(item.id)} — ${item.kind}`,
-          `- Description: ${item.description}`,
-          `- Source: ${item.source}`,
+          `- Description: ${formatText(item.description)}`,
+          `- Source: ${formatText(item.source)}`,
           `- Captured at: ${item.capturedAt}`,
           `- Verified: ${item.verified ? "Yes" : "No"}`,
           `- URI: ${formatOptional(item.uri)}`,
