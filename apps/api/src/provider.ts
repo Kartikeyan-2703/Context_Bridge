@@ -3,6 +3,7 @@ import { redactSensitiveText, type ContextHandoff } from "@context-bridge/shared
 export type ProviderProgressStage = "provider_fetch_started" | "provider_response_headers" | "provider_response_body";
 export interface ProviderRequest {
   prompt: string;
+  systemPrompt?: string | undefined;
   signal: AbortSignal;
   onProgress?: ((stage: ProviderProgressStage) => void) | undefined;
   onResponse?: ((status: number) => void) | undefined;
@@ -34,6 +35,7 @@ export function normalizeChatCompletionsEndpoint(endpoint: string): string {
   let url: URL;
   try { url = new URL(endpoint); } catch { throw new ProviderSetupError("Provider endpoint must be an absolute HTTP(S) URL."); }
   if (url.protocol !== "https:" && url.protocol !== "http:") throw new ProviderSetupError("Provider endpoint must use HTTP(S).");
+  if (url.username || url.password) throw new ProviderSetupError("Provider endpoint must not include embedded credentials.");
   if (url.search || url.hash) throw new ProviderSetupError("Provider endpoint must not include query parameters or fragments.");
   const path = url.pathname.replace(/\/+$/, "");
   url.pathname = path;
@@ -65,9 +67,16 @@ export function sanitizeProviderDiagnostic(value: string, apiKey?: string): stri
   } catch {
     // Some providers return plain-text error bodies; keep a bounded sanitized excerpt.
   }
-  const withoutConfiguredKey = apiKey === undefined ? diagnostic : diagnostic.replaceAll(apiKey, "[REDACTED]");
+  const trimmedKey = apiKey?.trim();
+  let withoutConfiguredKey = trimmedKey ? diagnostic.replaceAll(trimmedKey, "[REDACTED]") : diagnostic;
+  if (trimmedKey) {
+    const encodedKey = encodeURIComponent(trimmedKey);
+    if (encodedKey !== trimmedKey) {
+      withoutConfiguredKey = withoutConfiguredKey.replaceAll(encodedKey, "[REDACTED]");
+    }
+  }
   return redactSensitiveText(withoutConfiguredKey)
-    .replace(/\bBearer\s+[^\s,;]+/gi, "Bearer [REDACTED]")
+    .replace(/\b(Bearer|Basic)\s+[^\s,;]+/gi, "$1 [REDACTED]")
     .replace(/[\r\n\t]+/g, " ")
     .replace(/\s{2,}/g, " ")
     .trim()
@@ -120,10 +129,14 @@ export class OpenAiCompatibleProvider implements HostedProvider {
     let response: Response;
     try {
       request.onProgress?.("provider_fetch_started");
+      const messages = [
+        ...(request.systemPrompt ? [{ role: "system" as const, content: request.systemPrompt }] : []),
+        { role: "user" as const, content: request.prompt }
+      ];
       response = await (this.config.fetchImplementation ?? fetch)(normalizeChatCompletionsEndpoint(this.config.endpoint), {
         method: "POST",
         headers: { "content-type": "application/json", authorization: `Bearer ${this.config.apiKey}` },
-        body: JSON.stringify({ model: this.config.model, temperature: 0, response_format: { type: "json_object" }, messages: [{ role: "user", content: request.prompt }] }),
+        body: JSON.stringify({ model: this.config.model, temperature: 0, response_format: { type: "json_object" }, messages }),
         signal: request.signal
       });
     } catch (error) {

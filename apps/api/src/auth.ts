@@ -2,6 +2,7 @@ import { createHmac, timingSafeEqual } from "node:crypto";
 
 const MAX_AUTHORIZATION_HEADER_LENGTH = 1_024;
 const MINIMUM_TOKEN_LENGTH = 32;
+const MINIMUM_DISTINCT_CHARACTERS = 10;
 
 export function validateConfiguredApiToken(token: string | undefined): string {
   if (!token) {
@@ -9,6 +10,11 @@ export function validateConfiguredApiToken(token: string | undefined): string {
   }
   if (token.length < MINIMUM_TOKEN_LENGTH || token.length > 512 || /\s/.test(token)) {
     throw new Error("CONTEXT_BRIDGE_API_TOKEN must be a non-whitespace token between 32 and 512 characters.");
+  }
+  if (new Set(token).size < MINIMUM_DISTINCT_CHARACTERS) {
+    throw new Error(
+      `CONTEXT_BRIDGE_API_TOKEN must contain at least ${MINIMUM_DISTINCT_CHARACTERS} distinct characters.`
+    );
   }
   return token;
 }

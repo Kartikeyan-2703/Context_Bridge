@@ -1,5 +1,12 @@
 import { describe, expect, it } from "vitest";
-import { OpenAiCompatibleProvider, ProviderConnectionError, ProviderHttpError, normalizeChatCompletionsEndpoint } from "../src/provider.js";
+import {
+  OpenAiCompatibleProvider,
+  ProviderConnectionError,
+  ProviderHttpError,
+  ProviderSetupError,
+  normalizeChatCompletionsEndpoint,
+  sanitizeProviderDiagnostic
+} from "../src/provider.js";
 
 const apiKey = "test-gemini-key";
 const model = "gemini-3.8-flash";
@@ -72,5 +79,33 @@ describe("OpenAI-compatible Gemini provider (mocked)", () => {
     const extraction = client.extract({ prompt: "x", signal: controller.signal });
     controller.abort();
     await expect(extraction).rejects.toThrow("aborted");
+  });
+
+  it("sends systemPrompt as a separate system role message and rejects endpoint credentials", async () => {
+    let sentBody: { messages?: Array<{ role: string; content: string }> } | undefined;
+    const client = provider(async (_input, request) => {
+      sentBody = JSON.parse(String(request?.body)) as { messages?: Array<{ role: string; content: string }> };
+      return new Response(JSON.stringify({ choices: [{ message: { content: JSON.stringify({ handoffId: "ok" }) } }] }), { status: 200 });
+    });
+
+    await expect(client.extract({ systemPrompt: "trusted rules", prompt: "untrusted payload", signal })).resolves.toEqual({ handoffId: "ok" });
+    expect(sentBody?.messages).toEqual([
+      { role: "system", content: "trusted rules" },
+      { role: "user", content: "untrusted payload" }
+    ]);
+
+    expect(() => normalizeChatCompletionsEndpoint("https://user:secret@generativelanguage.googleapis.com/v1beta/openai/")).toThrow(ProviderSetupError);
+  });
+
+  it("sanitizes empty/whitespace keys, URL-encoded keys, Basic/Bearer headers, and provider key patterns safely", () => {
+    expect(sanitizeProviderDiagnostic("upstream gateway error", "")).toBe("upstream gateway error");
+    expect(sanitizeProviderDiagnostic("upstream gateway error", "   ")).toBe("upstream gateway error");
+    const specialKey = "key+with/special=chars";
+    expect(
+      sanitizeProviderDiagnostic(
+        `Auth failed with Basic dXNlcjpwYXNz and ${encodeURIComponent(specialKey)} and AIzaSySyntheticTestKeyValue1234567890`,
+        specialKey
+      )
+    ).toBe("Auth failed with Basic [REDACTED] and [REDACTED] and [REDACTED]");
   });
 });
